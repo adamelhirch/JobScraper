@@ -1,6 +1,7 @@
 """Scraper pour Welcome to the Jungle (WTTJ)."""
 
 from datetime import datetime
+from time import time
 from typing import Dict, Iterator, Optional, Tuple
 
 import requests
@@ -8,9 +9,11 @@ from loguru import logger
 
 from jobscraper.models.job import (
     ContractType,
+    DatePosted,
     ExperienceLevel,
     JobOffer,
     SearchCriteria,
+    SortBy,
     WorkplaceType,
 )
 from jobscraper.scrapers.base import BaseScraper
@@ -55,6 +58,25 @@ class WTTJScraper(BaseScraper):
         ContractType.FREELANCE: ["freelance"],
     }
 
+    # Mapping des niveaux d'expérience vers un seuil Algolia (experience_level_minimum)
+    EXPERIENCE_FILTER_MAPPING = {
+        ExperienceLevel.JUNIOR: "1",
+        ExperienceLevel.MID: "3",
+        ExperienceLevel.SENIOR: "6",
+        ExperienceLevel.LEAD: "6",
+        ExperienceLevel.DIRECTOR: "6",
+    }
+
+    # Mapping des dates de publication vers les secondes à retenir
+    DATE_POSTED_MAPPING = {
+        DatePosted.PAST_24H: 86400,
+        DatePosted.PAST_WEEK: 604800,
+        DatePosted.PAST_MONTH: 2592000,
+    }
+
+    # Index réplica trié par date décroissante
+    SORT_REPLICA_INDEX = "wttj_jobs_production_fr_published_at_desc"
+
     def __init__(self, config: Optional[Dict] = None):
         """
         Initialise le scraper WTTJ.
@@ -92,6 +114,8 @@ class WTTJScraper(BaseScraper):
 
         query = self._build_query(criteria, use_geo=use_geo)
         filters = self._build_filters(criteria)
+        numeric_filters = self._build_numeric_filters(criteria)
+        index = self.SORT_REPLICA_INDEX if criteria.sort_by == SortBy.DATE else self.ALGOLIA_INDEX
 
         if use_geo:
             logger.info(f"Recherche WTTJ: query='{query}', coords={coords}, rayon={criteria.radius_km}km")
@@ -103,7 +127,7 @@ class WTTJScraper(BaseScraper):
 
         while jobs_found < max_results:
             try:
-                results = self._fetch_algolia(query, filters, page, coords, radius_m)
+                results = self._fetch_algolia(query, filters, page, coords, radius_m, numeric_filters, index)
 
                 if not results.get("hits"):
                     logger.info("Plus d'offres trouvées")
@@ -147,6 +171,8 @@ class WTTJScraper(BaseScraper):
         page: int,
         coords: Optional[Tuple[float, float]] = None,
         radius_m: Optional[int] = None,
+        numeric_filters: str = "",
+        index: Optional[str] = None,
     ) -> dict:
         """
         Effectue une requête vers l'API Algolia.
@@ -157,11 +183,14 @@ class WTTJScraper(BaseScraper):
             page: Numéro de page
             coords: Coordonnées GPS (lat, lng) pour recherche géographique
             radius_m: Rayon de recherche en mètres
+            numeric_filters: Filtres numériques Algolia (ex: date de publication)
+            index: Nom de l'index Algolia (réplica de tri pour le tri par date)
 
         Returns:
             Réponse JSON d'Algolia
         """
-        url = f"https://{self.ALGOLIA_APP_ID.lower()}-dsn.algolia.net/1/indexes/{self.ALGOLIA_INDEX}/query"
+        index = index or self.ALGOLIA_INDEX
+        url = f"https://{self.ALGOLIA_APP_ID.lower()}-dsn.algolia.net/1/indexes/{index}/query"
 
         headers = {
             "X-Algolia-API-Key": self.ALGOLIA_API_KEY,
@@ -179,6 +208,9 @@ class WTTJScraper(BaseScraper):
 
         if filters:
             payload["filters"] = filters
+
+        if numeric_filters:
+            payload["numericFilters"] = numeric_filters
 
         # Ajouter la recherche géographique si coordonnées fournies
         if coords and radius_m:
@@ -241,7 +273,36 @@ class WTTJScraper(BaseScraper):
             elif WorkplaceType.ON_SITE in criteria.workplace_types:
                 filters.append("remote:no")
 
+        # Niveau d'expérience (experience_level_minimum <= seuil)
+        if criteria.experience_levels:
+            exp_filters = []
+            for level in criteria.experience_levels:
+                threshold = self.EXPERIENCE_FILTER_MAPPING.get(level)
+                if threshold:
+                    exp_filters.append(f"experience_level_minimum <= {threshold}")
+            if exp_filters:
+                filters.append(f"({' OR '.join(exp_filters)})")
+
         return " AND ".join(filters) if filters else ""
+
+    def _build_numeric_filters(self, criteria: SearchCriteria) -> str:
+        """
+        Construit les filtres numériques Algolia (ex: date de publication).
+
+        Args:
+            criteria: Critères de recherche
+
+        Returns:
+            Chaîne de filtres numériques Algolia
+        """
+        filters = []
+
+        if criteria.date_posted and criteria.date_posted in self.DATE_POSTED_MAPPING:
+            seconds = self.DATE_POSTED_MAPPING[criteria.date_posted]
+            cutoff = int(time()) - seconds
+            filters.append(f"published_at_timestamp > {cutoff}")
+
+        return " AND ".join(filters)
 
     def _parse_hit(self, hit: dict) -> Optional[JobOffer]:
         """

@@ -16,6 +16,7 @@ from jobscraper.models.job import (
     JobOffer,
     SearchCriteria,
     SortBy,
+    WorkplaceType,
 )
 from jobscraper.scrapers.base import BaseScraper
 
@@ -34,6 +35,23 @@ class HelloWorkScraper(BaseScraper):
         ContractType.STAGE: "stage",
         ContractType.ALTERNANCE: "alternance",
         ContractType.FREELANCE: "freelance",
+    }
+
+    # Mapping des niveaux d'expérience HelloWork (paramètre "e", répétable)
+    EXPERIENCE_MAPPING = {
+        ExperienceLevel.INTERNSHIP: "0-1y",
+        ExperienceLevel.JUNIOR: "0-1y",
+        ExperienceLevel.MID: "2-3y",
+        ExperienceLevel.SENIOR: "4-5y",
+        ExperienceLevel.LEAD: "6-10y",
+        ExperienceLevel.DIRECTOR: "6-10y",
+    }
+
+    # Mapping des types de lieu de travail HelloWork (paramètre "t", répétable)
+    WORKPLACE_MAPPING = {
+        WorkplaceType.REMOTE: "Complet",
+        WorkplaceType.HYBRID: "Partiel",
+        WorkplaceType.ON_SITE: "Pas_teletravail",
     }
 
     # Mapping des dates de publication
@@ -197,11 +215,31 @@ class HelloWorkScraper(BaseScraper):
             if date_code:
                 params["d"] = date_code
 
+        # Niveau d'expérience (paramètre répétable "e")
+        if criteria.experience_levels:
+            exp_codes = [
+                self.EXPERIENCE_MAPPING.get(level)
+                for level in criteria.experience_levels
+                if level in self.EXPERIENCE_MAPPING
+            ]
+            if exp_codes:
+                params["e"] = list(filter(None, exp_codes))
+
+        # Télétravail (paramètre répétable "t")
+        if criteria.workplace_types:
+            workplace_codes = [
+                self.WORKPLACE_MAPPING.get(wt)
+                for wt in criteria.workplace_types
+                if wt in self.WORKPLACE_MAPPING
+            ]
+            if workplace_codes:
+                params["t"] = list(filter(None, workplace_codes))
+
         # Rayon de recherche (en km)
         if criteria.radius_km:
             params["ray"] = str(criteria.radius_km)
 
-        return f"{base}?{urlencode(params)}" if params else base
+        return f"{base}?{urlencode(params, doseq=True)}" if params else base
 
     def _extract_job_cards(self, soup: BeautifulSoup) -> list:
         """

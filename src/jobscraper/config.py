@@ -85,11 +85,11 @@ class Config(BaseModel):
             ),
             hellowork=HelloWorkConfig(
                 enabled=os.getenv("HELLOWORK_ENABLED", "true").lower() == "true",
-                delay_between_requests=float(os.getenv("HELLOWORK_DELAY", "2.0")),
+                delay_between_requests=float(os.getenv("HELLOWORK_DELAY", "1.0")),
             ),
             francetravail=FranceTravailConfig(
                 enabled=os.getenv("FRANCE_TRAVAIL_ENABLED", "true").lower() == "true",
-                delay_between_requests=float(os.getenv("FRANCE_TRAVAIL_DELAY", "2.0")),
+                delay_between_requests=float(os.getenv("FRANCE_TRAVAIL_DELAY", "1.0")),
             ),
             wttj=WTTJConfig(
                 enabled=os.getenv("WTTJ_ENABLED", "true").lower() == "true",
